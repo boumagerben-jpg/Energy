@@ -321,10 +321,12 @@ async function collectHypervoltDaily(env) {
   let deltaWh = 0;
   if (previous && Number.isFinite(Number(previous.lastSessionEnergyWh))) {
     const previousWh = Number(previous.lastSessionEnergyWh);
-    // Session counters can reset between charges. Only treat a lower reading
-    // as a reset; a charging-state transition alone must never add the whole
-    // current counter again.
-    if (currentWh < previousWh) {
+    // Hypervolt watt_hours is a per-session counter. At the start of a new
+    // session, count the complete current counter; otherwise use its increase.
+    // Also handle a counter reset detected while charging.
+    if (previous.lastCharging === false && reading.charging === true) {
+      deltaWh = currentWh;
+    } else if (currentWh < previousWh) {
       deltaWh = currentWh;
     } else {
       deltaWh = currentWh - previousWh;
@@ -931,20 +933,23 @@ export default {
         const calculatedDays = storedDays.map(day => ({
           ...day, calculated: calculateEvEnergyFromPower(day.power)
         }));
+        // Use the Hypervolt session-counter deltas as the single energy source
+        // for the daily total, hourly chart, and history bars. Integrating sparse
+        // power samples independently can omit charging during collection gaps
+        // and makes the hourly/history charts disagree with the daily meter.
         const dailyKWh = calculatedDays.map(day => {
-          // Rebuild history from timestamped charger-power samples when possible.
-          // This bypasses previously inflated EV daily counters in KV.
-          if (day.calculated.sampleCount >= 2) return Math.max(0, day.calculated.totalKWh);
-          return Math.max(0, Number(day.daily?.energyWh || 0) / 1000);
+          if (day.daily && Number.isFinite(Number(day.daily.energyWh))) {
+            return Math.max(0, Number(day.daily.energyWh) / 1000);
+          }
+          return Math.max(0, Number(day.calculated?.totalKWh || 0));
         });
         const intervalDay = calculatedDays.find(day => day.date === intervalDate) || await loadDay(intervalDate);
-        const hourlyKWh = intervalDay.calculated?.sampleCount >= 2
-          ? intervalDay.calculated.hourlyKWh
-          : Array.from({ length: 24 }, (_, hour) => {
-              const halfHours = Array.isArray(intervalDay.daily?.intervalsWh) && intervalDay.daily.intervalsWh.length === 48
-                ? intervalDay.daily.intervalsWh : Array(48).fill(0);
-              return Math.max(0, Number(halfHours[hour * 2] || 0) + Number(halfHours[hour * 2 + 1] || 0)) / 1000;
-            });
+        const halfHours = Array.isArray(intervalDay.daily?.intervalsWh) && intervalDay.daily.intervalsWh.length === 48
+          ? intervalDay.daily.intervalsWh : null;
+        const hourlyKWh = halfHours
+          ? Array.from({ length: 24 }, (_, hour) =>
+              Math.max(0, Number(halfHours[hour * 2] || 0) + Number(halfHours[hour * 2 + 1] || 0)) / 1000)
+          : (intervalDay.calculated?.hourlyKWh || Array(24).fill(0));
         return new Response(JSON.stringify({
           start: startDate, end: endDate, dates, dailyKWh, intervalDate, intervals: hourlyKWh,
           updatedAt: intervalDay.daily?.updatedAt || intervalDay.power?.updatedAt || null
@@ -1002,12 +1007,11 @@ export default {
         ]);
         const daily = dailyRaw ? JSON.parse(dailyRaw) : null;
         const power = powerRaw ? JSON.parse(powerRaw) : null;
-        const samples = Array.isArray(power?.samples) ? power.samples : [];
-        const hasCharging = samples.some(sample =>
-          Number.isFinite(Number(sample.toCar)) && Number(sample.toCar) > 0.05
-        );
-        const energyKWh = !daily || (samples.length > 0 && !hasCharging)
-          ? 0 : Math.max(0, Number(daily.energyWh || 0) / 1000);
+        // The daily session-counter total remains valid even when the charger
+        // is currently idle or no live-power sample was captured.
+        const energyKWh = daily
+          ? Math.max(0, Number(daily.energyWh || 0) / 1000)
+          : 0;
         return new Response(JSON.stringify({
           date, evChargingKWh: Number(energyKWh.toFixed(3)),
           samples: samples.length, updatedAt: daily?.updatedAt || power?.updatedAt || null
