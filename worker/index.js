@@ -321,12 +321,10 @@ async function collectHypervoltDaily(env) {
   let deltaWh = 0;
   if (previous && Number.isFinite(Number(previous.lastSessionEnergyWh))) {
     const previousWh = Number(previous.lastSessionEnergyWh);
-    // Hypervolt watt_hours is a per-session counter. At the start of a new
-    // session, count the complete current counter; otherwise use its increase.
-    // Also handle a counter reset detected while charging.
-    if (previous.lastCharging === false && reading.charging === true) {
-      deltaWh = currentWh;
-    } else if (currentWh < previousWh) {
+    // Session counters can reset between charges. Only treat a lower reading
+    // as a reset; a charging-state transition alone must never add the whole
+    // current counter again.
+    if (currentWh < previousWh) {
       deltaWh = currentWh;
     } else {
       deltaWh = currentWh - previousWh;
