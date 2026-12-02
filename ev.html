@@ -102,16 +102,26 @@ async function getPassword(){if(!password){password=prompt("Enter your energy da
 async function getJSON(path){const p=await getPassword();const r=await fetch(API+path,{headers:{"X-Dashboard-Password":p},cache:"no-store"});const d=await r.json();if(r.status===401){localStorage.removeItem("energyPassword");localStorage.removeItem("energyPasswordExpiry");password=null}if(!r.ok)throw new Error(d.details||d.error||"EV data unavailable");return d}
 function gauge(id,value,max){document.getElementById(id).setAttribute("stroke-dasharray",(Math.max(0,Math.min(value,max))/max*88).toFixed(2)+" 100")}
 async function loadLive(){
+ const state=document.getElementById("chargingState");
  try{
-  const [live,daily]=await Promise.all([getJSON("hypervolt"),getJSON("ev-daily")]);
+  const live=await getJSON("hypervolt");
   const kw=live.evPowerW==null?null:Math.max(0,Number(live.evPowerW)/1000);
   document.getElementById("currentRate").innerHTML=(kw==null?"—":kw.toFixed(2))+' <span>kW</span>';
-  document.getElementById("chargingState").textContent=live.charging===true?"Charging":live.charging===false?"Not charging":"Status unavailable";
+  state.textContent=live.charging===true?"Charging":live.charging===false?"Not charging":"Status unavailable";
   gauge("rateArc",kw||0,MAX_RATE);
+ }catch(e){
+  document.getElementById("currentRate").innerHTML='— <span>kW</span>';
+  state.textContent="Live reading failed: "+e.message;
+ }
+ try{
+  const daily=await getJSON("ev-daily");
   const kwh=Number(daily.evChargingKWh||0);
   document.getElementById("todayEnergy").innerHTML=kwh.toFixed(2)+' <span>kWh</span>';
   gauge("dailyArc",kwh,MAX_DAILY);
- }catch(e){document.getElementById("chargingState").textContent=e.message}
+ }catch(e){
+  document.getElementById("todayEnergy").innerHTML='— <span>kWh</span>';
+  document.getElementById("intervalStatus").textContent="Daily total failed: "+e.message;
+ }
 }
 function showBarValue(svg,bar){
  const old=svg.querySelector("#barValuePopup");if(old)old.remove();
