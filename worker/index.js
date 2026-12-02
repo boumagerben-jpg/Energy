@@ -394,7 +394,7 @@ function calculateEvEnergyFromPower(record) {
     const a = samples[i - 1], b = samples[i];
     const duration = b.time - a.time;
     // Ignore very long gaps: interpolating across a missing period can invent energy.
-    if (duration <= 0 || duration > 90 * 60 * 1000) continue;
+    if (duration <= 0 || duration > 15 * 60 * 1000) continue;
     let cursor = a.time;
     while (cursor < b.time) {
       const nextHour = Math.min(b.time, (Math.floor(cursor / 3600000) + 1) * 3600000);
@@ -931,23 +931,14 @@ export default {
         const calculatedDays = storedDays.map(day => ({
           ...day, calculated: calculateEvEnergyFromPower(day.power)
         }));
-        // Use the Hypervolt session-counter deltas as the single energy source
-        // for the daily total, hourly chart, and history bars. Integrating sparse
-        // power samples independently can omit charging during collection gaps
-        // and makes the hourly/history charts disagree with the daily meter.
-        const dailyKWh = calculatedDays.map(day => {
-          if (day.daily && Number.isFinite(Number(day.daily.energyWh))) {
-            return Math.max(0, Number(day.daily.energyWh) / 1000);
-          }
-          return Math.max(0, Number(day.calculated?.totalKWh || 0));
-        });
+        // Rebuild all EV charts exclusively from time-stamped charger power.
+        // Stored session-counter totals and half-hour buckets were contaminated
+        // by duplicate session deltas and incorrect bucket assignments.
+        const dailyKWh = calculatedDays.map(day =>
+          Math.max(0, Number(day.calculated?.totalKWh || 0))
+        );
         const intervalDay = calculatedDays.find(day => day.date === intervalDate) || await loadDay(intervalDate);
-        const halfHours = Array.isArray(intervalDay.daily?.intervalsWh) && intervalDay.daily.intervalsWh.length === 48
-          ? intervalDay.daily.intervalsWh : null;
-        const hourlyKWh = halfHours
-          ? Array.from({ length: 24 }, (_, hour) =>
-              Math.max(0, Number(halfHours[hour * 2] || 0) + Number(halfHours[hour * 2 + 1] || 0)) / 1000)
-          : (intervalDay.calculated?.hourlyKWh || Array(24).fill(0));
+        const hourlyKWh = intervalDay.calculated?.hourlyKWh || Array(24).fill(0);
         return new Response(JSON.stringify({
           start: startDate, end: endDate, dates, dailyKWh, intervalDate, intervals: hourlyKWh,
           updatedAt: intervalDay.daily?.updatedAt || intervalDay.power?.updatedAt || null
@@ -1005,11 +996,10 @@ export default {
         ]);
         const daily = dailyRaw ? JSON.parse(dailyRaw) : null;
         const power = powerRaw ? JSON.parse(powerRaw) : null;
-        // The daily session-counter total remains valid even when the charger
-        // is currently idle or no live-power sample was captured.
-        const energyKWh = daily
-          ? Math.max(0, Number(daily.energyWh || 0) / 1000)
-          : 0;
+        // Calculate today's displayed total from the same time-stamped power
+        // samples used by the hourly and daily-history charts. Never use the
+        // legacy session-counter accumulator, which may contain duplicate deltas.
+        const energyKWh = calculateEvEnergyFromPower(power).totalKWh;
         return new Response(JSON.stringify({
           date, evChargingKWh: Number(energyKWh.toFixed(3)),
           samples: samples.length, updatedAt: daily?.updatedAt || power?.updatedAt || null
