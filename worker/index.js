@@ -353,7 +353,7 @@ async function collectHypervoltDaily(env) {
   const sampleStart = Date.parse(previous?.lastSampleAt || "");
   const sampleEnd = now.getTime();
   const elapsed = sampleEnd - sampleStart;
-  if (energyDelta > 0 && Number.isFinite(sampleStart) && elapsed > 0 && elapsed <= 6 * 60 * 60 * 1000) {
+  if (energyDelta > 0 && Number.isFinite(sampleStart) && elapsed > 0 && elapsed <= 24 * 60 * 60 * 1000) {
     let cursor = sampleStart;
     while (cursor < sampleEnd) {
       const nextBoundary = Math.min(sampleEnd, (Math.floor(cursor / 1800000) + 1) * 1800000);
