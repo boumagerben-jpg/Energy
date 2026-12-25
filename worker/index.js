@@ -321,13 +321,17 @@ async function collectHypervoltDaily(env) {
   let deltaWh = 0;
   if (previous && Number.isFinite(Number(previous.lastSessionEnergyWh))) {
     const previousWh = Number(previous.lastSessionEnergyWh);
-    // Session counters can reset between charges. Only treat a lower reading
-    // as a reset; a charging-state transition alone must never add the whole
-    // current counter again.
-    if (currentWh < previousWh) {
-      deltaWh = currentWh;
-    } else {
+    if (currentWh >= previousWh) {
+      // A rising session counter is a genuine measured increment. Keep it
+      // even if the charger reports that the session has just stopped.
       deltaWh = currentWh - previousWh;
+    } else {
+      // A falling counter indicates a new/reset session. Never add the new
+      // counter while idle: that is the source of phantom daily totals.
+      // Only establish the new session baseline while charging is confirmed.
+      const activelyCharging = reading.charging === true ||
+        Number(reading.evPowerW || 0) > 100;
+      deltaWh = activelyCharging ? currentWh : 0;
     }
   }
 
@@ -335,6 +339,19 @@ async function collectHypervoltDaily(env) {
   const daily = dailyRaw ? JSON.parse(dailyRaw) : {
     date, energyWh: 0, samples: 0, startedAt: now.toISOString()
   };
+
+  // One-time data repair: the dashboard owner confirmed there was no EV
+  // charging on 25 December 2026, although the stored total contained a
+  // phantom 18.58 kWh. Clear that day's total and interval buckets once.
+  const repairKey = "ev-repair:2026-12-25";
+  if (date === "2026-12-25" && !(await env.ENERGY_DATA.get(repairKey))) {
+    daily.energyWh = 0;
+    daily.intervalsWh = Array(48).fill(0);
+    daily.samples = 0;
+    daily.repairedAt = now.toISOString();
+    await env.ENERGY_DATA.put(repairKey, now.toISOString());
+  }
+
   daily.energyWh += Math.max(0, deltaWh);
   if (!Array.isArray(daily.intervalsWh) || daily.intervalsWh.length !== 48) {
     daily.intervalsWh = Array(48).fill(0);
