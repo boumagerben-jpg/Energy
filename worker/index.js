@@ -350,12 +350,12 @@ async function collectHypervoltDaily(env) {
   // charging on 25 December 2026, although the stored total contained a
   // phantom 18.58 kWh. Clear that day's total and interval buckets once.
   const repairKey = "ev-repair:2026-12-25";
-  if (date === "2026-12-25" && !(await env.ENERGY_DATA.get(repairKey))) {
+  const needsRepair = date === "2026-12-25" && !(await env.ENERGY_DATA.get(repairKey));
+  if (needsRepair) {
     daily.energyWh = 0;
     daily.intervalsWh = Array(48).fill(0);
     daily.samples = 0;
     daily.repairedAt = now.toISOString();
-    await env.ENERGY_DATA.put(repairKey, now.toISOString());
   }
 
   daily.energyWh += Math.max(0, deltaWh);
@@ -395,6 +395,7 @@ async function collectHypervoltDaily(env) {
   daily.samples += 1;
   daily.updatedAt = now.toISOString();
   await env.ENERGY_DATA.put(dailyKey, JSON.stringify(daily));
+  if (needsRepair) await env.ENERGY_DATA.put(repairKey, now.toISOString());
 
   await env.ENERGY_DATA.put(stateKey, JSON.stringify({
     lastSessionEnergyWh: currentWh,
