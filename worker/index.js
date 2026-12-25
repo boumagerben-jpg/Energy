@@ -305,6 +305,12 @@ async function collectHypervoltDaily(env) {
   if (!env.ENERGY_DATA) throw new Error("ENERGY_DATA KV binding is missing");
   const reading = await getHypervoltReading(env);
   await collectPowerSnapshot(env, reading).catch(error => console.error("Power history collection failed:", error.message));
+  // null/undefined must not be coerced to zero: doing so resets the
+  // stored baseline and makes the next valid reading look like new charging.
+  if (reading.sessionEnergyWh === null || reading.sessionEnergyWh === undefined ||
+      reading.sessionEnergyWh === "") {
+    throw new Error("Hypervolt did not return a session energy counter; previous baseline preserved");
+  }
   const currentWh = Number(reading.sessionEnergyWh);
   if (!Number.isFinite(currentWh) || currentWh < 0) {
     throw new Error("Hypervolt did not return a valid session energy reading");
