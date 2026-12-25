@@ -991,6 +991,7 @@ export default {
         );
         return new Response(JSON.stringify({
           start: startDate, end: endDate, dates, dailyKWh, intervalDate, intervals: hourlyKWh,
+          intervalsAvailable: intervalDay.daily?.intervalsUnavailable !== true,
           updatedAt: intervalDay.daily?.updatedAt || intervalDay.power?.updatedAt || null
         }), { headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
       } catch (error) {
