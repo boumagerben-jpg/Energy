@@ -421,7 +421,6 @@ async function collectHypervoltDaily(env) {
   daily.samples += 1;
   daily.updatedAt = now.toISOString();
   await env.ENERGY_DATA.put(dailyKey, JSON.stringify(daily));
-  if (needsRepair) await env.ENERGY_DATA.put(repairKey, now.toISOString());
 
   await env.ENERGY_DATA.put(stateKey, JSON.stringify({
     lastSessionEnergyWh: currentWh,
