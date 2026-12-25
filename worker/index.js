@@ -346,16 +346,42 @@ async function collectHypervoltDaily(env) {
     date, energyWh: 0, samples: 0, startedAt: now.toISOString()
   };
 
-  // One-time data repair: the dashboard owner confirmed there was no EV
-  // charging on 25 December 2026, although the stored total contained a
-  // phantom 18.58 kWh. Clear that day's total and interval buckets once.
-  const repairKey = "ev-repair:2026-12-25";
-  const needsRepair = date === "2026-12-25" && !(await env.ENERGY_DATA.get(repairKey));
-  if (needsRepair) {
-    daily.energyWh = 0;
-    daily.intervalsWh = Array(48).fill(0);
-    daily.samples = 0;
-    daily.repairedAt = now.toISOString();
+  // One-time historical correction from the owner's Hypervolt December
+  // energy-usage screen. Daily totals are confirmed; exact session times
+  // are not available, so clear old hourly buckets rather than retain
+  // fabricated historical time distributions.
+  const historyRepairKey = "ev-repair:2026-12-19-to-25-v2";
+  if (!(await env.ENERGY_DATA.get(historyRepairKey))) {
+    const corrections = {
+      "2026-12-19": 0,
+      "2026-12-20": 37000,
+      "2026-12-21": 0,
+      "2026-12-22": 19000,
+      "2026-12-23": 0,
+      "2026-12-24": 0,
+      "2026-12-25": 0
+    };
+    for (const [repairDate, energyWh] of Object.entries(corrections)) {
+      const key = "ev-daily:" + repairDate;
+      const raw = await env.ENERGY_DATA.get(key);
+      const record = raw ? JSON.parse(raw) : {
+        date: repairDate, samples: 0, startedAt: now.toISOString()
+      };
+      record.energyWh = energyWh;
+      record.intervalsWh = Array(48).fill(0);
+      record.intervalsUnavailable = true;
+      record.samples = 0;
+      record.repairedAt = now.toISOString();
+      await env.ENERGY_DATA.put(key, JSON.stringify(record));
+      if (repairDate === date) {
+        daily.energyWh = energyWh;
+        daily.intervalsWh = Array(48).fill(0);
+        daily.intervalsUnavailable = true;
+        daily.samples = 0;
+        daily.repairedAt = now.toISOString();
+      }
+    }
+    await env.ENERGY_DATA.put(historyRepairKey, now.toISOString());
   }
 
   daily.energyWh += Math.max(0, deltaWh);
